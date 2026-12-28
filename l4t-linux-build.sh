@@ -9,9 +9,11 @@ export KERNEL_DIR="${CWD}/kernel"
 export KBUILD_BUILD_USER=theofficialgman
 export KBUILD_BUILD_HOST=buildbot
 
-export NX_VER="linux-dev"
-export NV_VER="linux-dev"
+export NX_VER="linux-dev-r36"
+export NV_VER="linux-dev-r36"
+export PLAT_VER="linux-dev"
 export NG_VER="linux-3.4.0-r32.5"
+export NG36_VER="l4t/l4t-r35.7.0-k4.9"
 export DT_VER="l4t/l4t-r32.5"
 
 export KCFLAGS="-march=armv8-a+simd+crypto+crc -mtune=cortex-a57 --param=l1-cache-line-size=64 --param=l1-cache-size=32 --param=l2-cache-size=2048"
@@ -34,7 +36,7 @@ Prepare() {
 
 	if [[ -z $(ls -A ${KERNEL_DIR}/nvidia) ]]; then
 		git clone -b ${NV_VER} --single-branch https://github.com/theofficialgman/switch-l4t-kernel-nvidia.git "${KERNEL_DIR}/nvidia"
-		git clone -b ${NX_VER} --single-branch https://github.com/theofficialgman/switch-l4t-platform-t210-nx.git "${KERNEL_DIR}/hardware/nvidia/platform/t210/nx"
+		git clone -b ${PLAT_VER} --single-branch https://github.com/theofficialgman/switch-l4t-platform-t210-nx.git "${KERNEL_DIR}/hardware/nvidia/platform/t210/nx"
 		git clone -b ${NG_VER} --single-branch https://gitlab.com/switchroot/kernel/l4t-kernel-nvgpu "${KERNEL_DIR}/nvgpu"
 		git clone -b ${DT_VER} --single-branch https://gitlab.com/switchroot/kernel/l4t-soc-t210 "${KERNEL_DIR}/hardware/nvidia/soc/t210"
 		git clone -b ${DT_VER} --single-branch https://gitlab.com/switchroot/kernel/l4t-soc-tegra "${KERNEL_DIR}/hardware/nvidia/soc/tegra/"
@@ -42,10 +44,16 @@ Prepare() {
 		git clone -b ${DT_VER} --single-branch https://gitlab.com/switchroot/kernel/l4t-platform-t210-common "${KERNEL_DIR}/hardware/nvidia/platform/t210/common/"
 	fi
 
+	# Second GPU driver, for L4T 35.x and 36.x userspace. The one above is for 32.x
+	if [[ -z $(ls -A "${KERNEL_DIR}/nvgpu-r36" 2>/dev/null) ]]; then
+		git clone -b ${NG36_VER} --single-branch https://github.com/theofficialgman/linux-nvgpu.git "${KERNEL_DIR}/nvgpu-r36"
+	fi
+
 	if [[ "$1" == "update" ]]; then
 		git -C "${KERNEL_DIR}/kernel-4.9" pull
 		git -C "${KERNEL_DIR}/nvidia" pull
 		git -C "${KERNEL_DIR}/nvgpu" pull
+		git -C "${KERNEL_DIR}/nvgpu-r36" pull
 		git -C "${KERNEL_DIR}/hardware/nvidia/platform/t210/nx" pull
 		git -C "${KERNEL_DIR}/hardware/nvidia/soc/t210" pull
 		git -C "${KERNEL_DIR}/hardware/nvidia/soc/tegra/" pull
@@ -57,7 +65,8 @@ Prepare() {
 		git -C "${KERNEL_DIR}/kernel-4.9" reset --hard origin/${NX_VER}
 		git -C "${KERNEL_DIR}/nvidia" reset --hard origin/${NV_VER}
 		git -C "${KERNEL_DIR}/nvgpu" reset --hard origin/${NG_VER}
-		git -C "${KERNEL_DIR}/hardware/nvidia/platform/t210/nx" reset --hard origin/${NX_VER}
+		git -C "${KERNEL_DIR}/nvgpu-r36" reset --hard origin/${NG36_VER}
+		git -C "${KERNEL_DIR}/hardware/nvidia/platform/t210/nx" reset --hard origin/${PLAT_VER}
 		git -C "${KERNEL_DIR}/hardware/nvidia/soc/t210" reset --hard origin/${DT_VER}
 		git -C "${KERNEL_DIR}/hardware/nvidia/soc/tegra/" reset --hard origin/${DT_VER}
 		git -C "${KERNEL_DIR}/hardware/nvidia/platform/tegra/common/" reset --hard origin/${DT_VER}
@@ -118,12 +127,21 @@ Build() {
 	make firmware_install INSTALL_MOD_PATH="${KERNEL_DIR}/modules" INSTALL_FW_PATH="${KERNEL_DIR}/modules/lib/firmware"
  	rm "${KERNEL_DIR}/modules/lib/modules/4.9.140-l4t/build" "${KERNEL_DIR}/modules/lib/modules/4.9.140-l4t/source"
 
+	# Build the GPU driver for L4T 35.x and 36.x as an external module.
+	# It is installed without the .ko ending, so that depmod and modprobe only see the
+	# 32.x driver. nvidia-bsp-36-5 has a modprobe rule that loads this one.
+	echo "Building nvgpu for L4T 35.x and 36.x"
+	NVGPU_R36="${KERNEL_DIR}/nvgpu-r36/drivers/gpu/nvgpu"
+	make -j${CPUS} M="${NVGPU_R36}" srctree.nvgpu="${KERNEL_DIR}/nvgpu-r36" srctree.nvidia="${KERNEL_DIR}/nvidia" CONFIG_NVGPU_IVM_BUILD=n modules
+	install -D -m 644 "${NVGPU_R36}/nvgpu.ko" "${KERNEL_DIR}/modules/lib/modules/4.9.140-l4t/nvgpu-r36/nvgpu.ko.r36"
+
 	cd ../..
 }
 
 PostConfig() {
 	echo "Stripping debug symbols from modules"
 	sudo find ${KERNEL_DIR}/modules -name "*.ko" -type f -exec $STRIP_BIN --strip-debug {} \;
+	$STRIP_BIN --strip-debug "${KERNEL_DIR}/modules/lib/modules/4.9.140-l4t/nvgpu-r36/nvgpu.ko.r36"
 
   	echo "Create modules.tar.gz"
 	create_update_modules "${KERNEL_DIR}/modules/lib/" "${KERNEL_DIR}/modules.tar.gz"
