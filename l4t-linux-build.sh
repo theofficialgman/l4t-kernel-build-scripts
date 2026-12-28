@@ -131,8 +131,9 @@ Build() {
 	# It is installed without the .ko ending, so that depmod and modprobe only see the
 	# 32.x driver. nvidia-bsp-36-5 has a modprobe rule that loads this one.
 	echo "Building nvgpu for L4T 35.x and 36.x"
-	NVGPU_R36="${KERNEL_DIR}/nvgpu-r36/drivers/gpu/nvgpu"
-	make -j${CPUS} M="${NVGPU_R36}" srctree.nvgpu="${KERNEL_DIR}/nvgpu-r36" srctree.nvidia="${KERNEL_DIR}/nvidia" CONFIG_NVGPU_IVM_BUILD=n modules
+	# Keep the paths relative: with long absolute ones the link command gets too long.
+	NVGPU_R36="../nvgpu-r36/drivers/gpu/nvgpu"
+	make -j${CPUS} M="${NVGPU_R36}" srctree.nvgpu=../nvgpu-r36 srctree.nvidia="${KERNEL_DIR}/nvidia" CONFIG_NVGPU_IVM_BUILD=n modules
 	install -D -m 644 "${NVGPU_R36}/nvgpu.ko" "${KERNEL_DIR}/modules/lib/modules/4.9.140-l4t/nvgpu-r36/nvgpu.ko.r36"
 
 	cd ../..
